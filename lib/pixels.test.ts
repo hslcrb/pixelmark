@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectTableGrids, planScanBands, type Raster } from './pixels';
+import { detectTableGrids, planScanBands, planScanRegions, type Raster } from './pixels';
 
 function white(width: number, height: number): Raster {
   return { width, height, data: new Uint8ClampedArray(width * height * 4).fill(255) };
@@ -66,4 +66,54 @@ test('aligned text-like strokes without continuous rules do not create a grid', 
     }
   }
   assert.deepEqual(detectTableGrids(r), []);
+});
+
+test('regions keep complete disconnected Hangul-like glyphs together', () => {
+  const r = white(600, 360);
+  // Upper and lower jamo have a real white gap; they are one line, not two.
+  for (const top of [60, 160]) for (let x = 80; x < 300; x += 30) {
+    for (let y = top; y < top + 8; y++) for (let dx = 0; dx < 14; dx++) pixel(r, x + dx, y, 60);
+    for (let y = top + 16; y < top + 36; y++) for (let dx = 0; dx < 14; dx++) pixel(r, x + dx, y, 60);
+  }
+  const regions = planScanRegions(r);
+  assert.equal(regions.length, 2);
+  assert.ok(regions.every(region => region.kind === 'line' && region.height === 42));
+});
+
+test('table cells and outside text are separate non-overlapping regions', () => {
+  const r = white(600, 500);
+  const grid = { bbox: { x0: 200, y0: 100, x1: 550, y1: 400 }, xBoundaries: [200, 375, 550], yBoundaries: [100, 200, 300, 400] };
+  for (let y = 130; y < 150; y++) for (let x = 20; x < 100; x++) pixel(r, x, y, 60);
+  for (const y0 of [130, 230, 330]) for (const x0 of [230, 410]) {
+    for (let y = y0; y < y0 + 20; y++) for (let x = x0; x < x0 + 70; x++) pixel(r, x, y, 60);
+  }
+  const regions = planScanRegions(r, [grid]);
+  assert.equal(regions.filter(region => region.kind === 'line').length, 1);
+  assert.equal(regions.filter(region => region.kind === 'cell').length, 6);
+  const line = regions.find(region => region.kind === 'line')!;
+  assert.ok(line.x + line.width < grid.bbox.x0);
+  assert.ok(regions.every(region => region.x >= 0 && region.y >= 0 && region.x + region.width <= r.width && region.y + region.height <= r.height));
+});
+
+test('dense tall image content falls back to bands with disjoint ownership', () => {
+  const r = white(400, 1100);
+  for (let y = 50; y < 900; y++) for (let x = 70; x < 330; x++) pixel(r, x, y, 60);
+  const regions = planScanRegions(r);
+  assert.ok(regions.length > 1);
+  assert.ok(regions.every(region => region.kind === 'band'));
+  for (let i = 1; i < regions.length; i++) assert.equal(regions[i - 1].acceptBottom, regions[i].acceptTop);
+});
+
+test('more than 240 fragments fall back instead of flooding the OCR queue', () => {
+  const r = white(1000, 1400);
+  for (let y0 = 10; y0 < 1380; y0 += 28) for (let x0 = 10; x0 < 990; x0 += 100) {
+    for (let y = y0; y < y0 + 10; y++) for (let x = x0; x < x0 + 15; x++) pixel(r, x, y, 60);
+  }
+  const regions = planScanRegions(r);
+  assert.ok(regions.length <= 240);
+  assert.ok(regions.every(region => region.kind === 'band'));
+});
+
+test('a blank image has no invented recognition regions', () => {
+  assert.deepEqual(planScanRegions(white(600, 400)), []);
 });

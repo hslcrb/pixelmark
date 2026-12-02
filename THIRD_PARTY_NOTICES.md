@@ -10,7 +10,7 @@ PIXELMARK's original source is licensed under the MIT License in `LICENSE`. Thir
 | React and React DOM | User interface | [MIT](https://github.com/facebook/react/blob/main/LICENSE) |
 | Tesseract.js | Web Worker OCR API | [Apache-2.0](https://github.com/naptha/tesseract.js/blob/master/LICENSE) |
 | Tesseract.js core / Tesseract | WebAssembly OCR runtime | [Tesseract.js core](https://github.com/naptha/tesseract.js-core), [Tesseract Apache-2.0](https://github.com/tesseract-ocr/tesseract/blob/main/LICENSE) |
-| Tesseract language data | Korean and English recognition | [Tesseract tessdata](https://github.com/tesseract-ocr/tessdata), Apache-2.0; retain the license shipped with the selected data package |
+| Tesseract language data | Korean and English recognition | [`naptha/tessdata`](https://github.com/naptha/tessdata), Apache-2.0 trained data; the installed `@tesseract.js-data/eng` and `@tesseract.js-data/kor` packages separately declare MIT in their package metadata |
 | Motion | State transition animation | [MIT](https://github.com/motiondivision/motion/blob/main/LICENSE.md) |
 | Lucide | Interface icons | [ISC](https://github.com/lucide-icons/lucide/blob/main/LICENSE) |
 | react-markdown | React Markdown rendering | [MIT](https://github.com/remarkjs/react-markdown/blob/main/license) |
@@ -19,6 +19,8 @@ PIXELMARK's original source is licensed under the MIT License in `LICENSE`. Thir
 | Cloudflare CLI (`cf`) | Deployment tooling | Refer to the pinned installed package's license |
 
 The build preparation script copies OCR binaries and language files into static output. Preserve the licenses and notices accompanying those files when distributing a standalone bundle. A top-level MIT license does not relicense the OCR runtime or trained data.
+
+The selected language files are the `4.0.0_best_int` Korean and English models from `@tesseract.js-data/kor@1.0.0` and `@tesseract.js-data/eng@1.0.0`. The [naptha/tessdata documentation](https://github.com/naptha/tessdata) identifies this set as integerized Tessdata Best and explains its npm distribution. That repository and [upstream Tessdata Best](https://github.com/tesseract-ocr/tessdata_best/blob/main/LICENSE) carry Apache-2.0 licenses. The npm packages' MIT metadata is recorded separately here; it does not replace the upstream trained-data license.
 
 ## 21st.dev component research
 

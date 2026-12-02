@@ -1,6 +1,6 @@
 import type { Worker as OCRWorker, Page, Bbox } from 'tesseract.js';
 import { analyzeDocument, type DocumentModel, type OCRLine, type TableGrid } from '@pixelmark/engine';
-import { detectTableGrids, eraseTableRules, planScanBands } from './pixels';
+import { detectTableGrids, eraseTableRules, planScanRegions, type ScanRegion } from './pixels';
 
 export type DocumentLanguage = 'kor+eng' | 'eng';
 export interface PreparedImage {
@@ -71,26 +71,26 @@ export async function prepareImage(file: File, signal: AbortSignal): Promise<Pre
   } finally { bitmap.close(); }
 }
 
-function shiftBox(box: Bbox, y: number, padding: number) {
-  return { x0: Math.max(0, box.x0 - padding), x1: Math.max(0, box.x1 - padding), y0: Math.max(0, box.y0 + y - padding), y1: Math.max(0, box.y1 + y - padding) };
+function shiftBox(box: Bbox, x: number, y: number, padding: number) {
+  return { x0: Math.max(0, box.x0 + x - padding), x1: Math.max(0, box.x1 + x - padding), y0: Math.max(0, box.y0 + y - padding), y1: Math.max(0, box.y1 + y - padding) };
 }
 
 /** Normalize geometry into full-image coordinates and discard overlap duplicates. */
-export function normalizePage(page: Page, cropTop: number, top: number, bottom: number, bandIndex: number, padding = 16): OCRLine[] {
+export function normalizePage(page: Page, region: ScanRegion, regionIndex: number, padding = 16): OCRLine[] {
   const lines: OCRLine[] = [];
   for (const block of page.blocks ?? []) for (const paragraph of block.paragraphs ?? []) for (const line of paragraph.lines ?? []) {
-    const bbox = shiftBox(line.bbox, cropTop, padding);
+    const bbox = shiftBox(line.bbox, region.x, region.y, padding);
     const center = (bbox.y0 + bbox.y1) / 2;
-    if (center < top || center >= bottom || !line.text.trim()) continue;
+    if (center < (region.acceptTop ?? region.y) || center >= (region.acceptBottom ?? region.y + region.height) || !line.text.trim()) continue;
     let cursor = 0;
     const words = (line.words ?? []).filter(word => word.text.trim()).map(word => {
       const position = line.text.indexOf(word.text, cursor);
       const separatorBefore: '' | ' ' | undefined = position < 0 ? undefined : position === cursor ? '' : ' ';
       if (position >= 0) cursor = position + word.text.length;
-      return { text: word.text, bbox: shiftBox(word.bbox, cropTop, padding), confidence: word.confidence, separatorBefore };
+      return { text: word.text, bbox: shiftBox(word.bbox, region.x, region.y, padding), confidence: word.confidence, separatorBefore };
     });
     lines.push({
-      id: `band-${bandIndex}-line-${lines.length}`,
+      id: `region-${regionIndex}-line-${lines.length}`,
       text: line.text.trim(), bbox, confidence: line.confidence,
       words,
     });
@@ -98,7 +98,7 @@ export function normalizePage(page: Page, cropTop: number, top: number, bottom: 
   return lines;
 }
 
-/** Actual incremental OCR: every band is recognized before publishing its text. */
+/** Actual incremental OCR: pixel-derived lines and table cells publish as they finish. */
 export async function recognizeIncrementally(
   image: PreparedImage,
   language: DocumentLanguage,
@@ -109,11 +109,12 @@ export async function recognizeIncrementally(
   const { createWorker, OEM, PSM } = await import('tesseract.js');
   checkAbort(signal);
   let worker: OCRWorker | null = null;
-  let activeBand = -1;
+  let activeRegion = -1;
   let disposed = false;
   let lastModelStatus = '';
   const raster = image.canvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, image.width, image.height);
-  const bands = planScanBands(raster);
+  const regions = planScanRegions(raster, image.tableGrids);
+  if (regions.length === 0) return analyzeDocument([], { width: image.width, height: image.height });
   let rejectAbort: (error: Error) => void = () => {};
   const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
   let rejectWorkerFailure: (error: Error) => void = () => {};
@@ -133,20 +134,20 @@ export async function recognizeIncrementally(
   };
   let startupTimeout: ReturnType<typeof setTimeout> | undefined;
   try {
-    onUpdate({ stage: '문자 인식 엔진 준비 중', progress: 0.04, message: `이미지를 ${bands.length}개 영역으로 나누어 읽어요.` });
+    onUpdate({ stage: '문자 인식 엔진 준비 중', progress: 0.04, message: `이미지의 글줄과 표 셀을 ${regions.length}개 영역으로 나누어 읽어요.` });
     const root = new URL('/ocr/', window.location.origin).href;
     const startup = createWorker(language, OEM.LSTM_ONLY, {
       workerPath: `${root}worker.min.js`, corePath: `${root}core`, langPath: `${root}lang`,
       workerBlobURL: false, cachePath: 'pixelmark-v1',
       logger: event => {
         if (disposed || signal.aborted) return;
-        if (activeBand < 0) {
+        if (activeRegion < 0) {
           const stage = bootStatuses[event.status] ?? '문자 인식 엔진 준비 중';
           const message = stage !== lastModelStatus ? stage : undefined;
           lastModelStatus = stage;
           onUpdate({ stage, progress: 0.04 + event.progress * 0.14, message });
         } else if (event.status === 'recognizing text') {
-          onUpdate({ stage: `${activeBand + 1} / ${bands.length} 영역의 글자를 읽는 중`, progress: 0.2 + 0.75 * ((activeBand + event.progress) / bands.length) });
+          onUpdate({ stage: `${activeRegion + 1} / ${regions.length} 영역의 글자를 읽는 중`, progress: 0.2 + 0.75 * ((activeRegion + event.progress) / regions.length) });
         }
       },
       errorHandler: error => {
@@ -166,32 +167,38 @@ export async function recognizeIncrementally(
     clearTimeout(startupTimeout);
     const allLines: OCRLine[] = [];
     let result = analyzeDocument([], { width: image.width, height: image.height, tableGrids: image.tableGrids });
-    for (let index = 0; index < bands.length; index++) {
+    let previousMode = PSM.SPARSE_TEXT;
+    for (let index = 0; index < regions.length; index++) {
       checkAbort(signal);
-      activeBand = index;
-      const band = bands[index];
+      activeRegion = index;
+      const region = regions[index];
+      const mode = region.kind === 'line' ? PSM.SINGLE_LINE : region.kind === 'cell' ? PSM.SINGLE_BLOCK : PSM.SPARSE_TEXT;
       const padding = 16;
       const crop = document.createElement('canvas');
-      crop.width = image.width + padding * 2;
-      crop.height = band.cropBottom - band.cropTop + padding * 2;
+      crop.width = region.width + padding * 2;
+      crop.height = region.height + padding * 2;
       const context = crop.getContext('2d')!;
       context.fillStyle = '#ffffff'; context.fillRect(0, 0, crop.width, crop.height);
-      context.drawImage(image.canvas, 0, band.cropTop, image.width, band.cropBottom - band.cropTop, padding, padding, image.width, band.cropBottom - band.cropTop);
-      onUpdate({ stage: `${index + 1} / ${bands.length} 영역의 글자를 읽는 중`, progress: 0.2 + 0.75 * index / bands.length });
+      context.drawImage(image.canvas, region.x, region.y, region.width, region.height, padding, padding, region.width, region.height);
+      onUpdate({ stage: `${index + 1} / ${regions.length} 영역의 글자를 읽는 중`, progress: 0.2 + 0.75 * index / regions.length });
       let recognitionTimeout: ReturnType<typeof setTimeout> | undefined;
       let page: Page;
       try {
         const limit = new Promise<never>((_, reject) => {
           recognitionTimeout = setTimeout(() => reject(new Error('한 영역의 인식 시간이 너무 길어졌어요. 이미지를 작게 나누어 다시 시도해 주세요.')), 60_000);
         });
+        if (mode !== previousMode) {
+          await Promise.race([worker.setParameters({ tessedit_pageseg_mode: mode }), aborted, failed, limit]);
+          previousMode = mode;
+        }
         const response = await Promise.race([worker.recognize(crop, {}, { blocks: true, text: true }), aborted, failed, limit]);
         page = response.data;
       } finally { clearTimeout(recognitionTimeout); crop.width = 1; crop.height = 1; }
       checkAbort(signal);
-      allLines.push(...normalizePage(page, band.cropTop, band.top, band.bottom, index, padding));
+      allLines.push(...normalizePage(page, region, index, padding));
       result = analyzeDocument(allLines, { width: image.width, height: image.height, tableGrids: image.tableGrids });
       onUpdate({
-        stage: `${index + 1} / ${bands.length} 영역을 문서에 반영했어요`, progress: 0.2 + 0.75 * ((index + 1) / bands.length),
+        stage: `${index + 1} / ${regions.length} 영역을 문서에 반영했어요`, progress: 0.2 + 0.75 * ((index + 1) / regions.length),
         message: `${index + 1}번째 영역 완료: 누적 ${allLines.length}줄 인식`, document: result, lines: [...allLines],
       });
       // Yield to painting. This is not a simulated typewriter or artificial delay.

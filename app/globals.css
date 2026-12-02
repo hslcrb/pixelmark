@@ -326,6 +326,45 @@ svg { flex-shrink: 0; }
   .feedback-notice > p { font-size: 11px; }
   .toast { width: max-content; max-width: calc(100vw - 32px); bottom: 18px; font-size: 11px; }
 }
+/* Keep the complete workbench actionable on short laptop/desktop viewports.
+   The document illustration gives up space before controls or readable type. */
+@media (min-width: 901px) and (max-height: 820px) {
+  .app-shell { padding-top: 0; }
+  .site-header { height: 60px; }
+  .workspace-intro { padding-top: 18px; padding-bottom: 18px; }
+  .workspace-intro h1 { font-size: 30px; margin-bottom: 7px; }
+  .workbench-toolbar { height: 44px; }
+  .panel-header { height: 42px; }
+  .source-surface, .output-content { height: clamp(300px, calc(100dvh - 374px), 400px); }
+  .panel-footer { height: 40px; }
+  .processing-main { height: 40px; }
+  .empty-source {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: center;
+    align-content: center;
+    justify-items: center;
+    column-gap: 10px;
+    padding: 16px;
+    text-align: center;
+  }
+  .empty-source .document-illustration {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    transform: scale(.67);
+    margin: -32px 0 -28px;
+  }
+  .empty-source h3 { grid-column: 1 / -1; grid-row: 2; margin: 1px 0 4px; }
+  .empty-source > p { grid-column: 1 / -1; grid-row: 3; margin: 0 0 13px; }
+  .empty-source .primary-button { grid-column: 1; grid-row: 4; min-height: 38px; padding: 8px 15px; }
+  .empty-source .sample-button { grid-column: 2; grid-row: 4; min-height: 38px; padding: 8px 11px; border: 1px solid #48546a; border-radius: 7px; }
+  .empty-source .file-hint { grid-column: 1 / -1; grid-row: 5; margin-top: 10px; }
+  .empty-source .sample-divider { display: none; }
+  .output-expanded .output-content { height: clamp(300px, calc(100dvh - 374px), 400px); min-height: 0; }
+  .workspace-bottom { min-height: 38px; padding-top: 7px; padding-bottom: 7px; }
+  .site-footer { margin-top: 10px; padding-top: 16px; padding-bottom: 18px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
   .source-surface:hover .document-paper { transform: rotate(-7deg) rotateY(8deg); }

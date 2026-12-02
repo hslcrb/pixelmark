@@ -2,9 +2,22 @@
 
 ## Current status
 
-The GitHub repository is `hslcrb/pixelmark`, with production intended to track `main`. The project uses Next.js static export and is prepared for Cloudflare Workers Static Assets.
+The live application is [pixelmark.dlghtp581.workers.dev](https://pixelmark.dlghtp581.workers.dev). The GitHub repository is [hslcrb/pixelmark](https://github.com/hslcrb/pixelmark), with production configured to track `main`. The project uses Next.js static export and Cloudflare Workers Static Assets.
 
-**Connection status at initial implementation: pending final configuration and verification.** Do not treat an expected URL or these instructions as proof of a successful production deployment. Replace this paragraph with the verified URL, commit SHA, and build result after the first successful deployment.
+The first successful production deployment was confirmed on 2026-12-02:
+
+| Evidence | Observed result |
+| --- | --- |
+| Source commit | [`1fedbf4`](https://github.com/hslcrb/pixelmark/commit/1fedbf4) |
+| Successful Cloudflare build | `e649f178-566e-4d35-ba82-78055a8d1b86` |
+| Build checks | TypeScript checks, all 26 tests, and Next.js static export passed |
+| Live application | Loaded in desktop Chrome and completed browser OCR |
+| Real partial output | Markdown appeared while recognition was still running |
+| Current deploy command | `npx cf deploy ./out`, without `--force` |
+
+The first main-branch commit automatically created Cloudflare build `2f1b8e5b-a15a-45dd-8a84-92b6baff4923`. Its checks and static build passed, but the deploy step stopped because a temporary Worker created during setup was not yet managed by `cf`. The successful build above was an explicit retry using a one-time `--force` replacement. The trigger has since been restored to the ordinary deploy command. A subsequent automatic main-commit deployment without `--force` is still being verified.
+
+**Browser QA and OCR quality review are in progress.** The initial Chrome run confirmed actual partial output and completion without console errors. It also exposed Korean OCR errors in the sample. This confirms that the pipeline runs; it does not establish transcription accuracy or completion of every interaction check.
 
 ## Build contract
 
@@ -16,12 +29,13 @@ The GitHub repository is `hslcrb/pixelmark`, with production intended to track `
 | Verification | `npm run check` |
 | Build | `npm run build` |
 | Static output | `out/` |
-| Deployment | `npm run deploy` → `cf deploy ./out` |
+| Cloudflare trigger deployment | `npx cf deploy ./out` |
+| Local deployment equivalent | `npm run deploy` → `cf deploy ./out` |
 | Production branch | `main` |
 | CI provider | Cloudflare Workers Builds |
 | GitHub Actions | Not used |
 
-The `prebuild` script prepares same-origin OCR runtime and language assets. These assets are part of the static output. The final application has no Next.js server runtime or image-processing backend.
+`npm ci` installs the pinned OCR runtime and language-data packages. The `prebuild` script copies those installed files into `public/ocr/`; it does not fetch files from a separate CDN. These assets are included in the static output and served from the application's own origin. The final application has no Next.js server runtime or image-processing backend.
 
 ## Configure a Worker
 
@@ -44,7 +58,7 @@ For a real deployment, authenticate the CLI through your own Cloudflare account,
 2. In its Builds settings, connect `hslcrb/pixelmark` through the Cloudflare GitHub integration.
 3. Set the production branch to `main` and the root directory to `/`.
 4. Set the build command to `npm ci && npm run check && npm run build`.
-5. Set the deploy command to `npm run deploy`.
+5. Set the deploy command to `npx cf deploy ./out`. The CLI version is pinned in the repository; `npm run deploy` runs the same local CLI for manual deployments.
 6. Select a valid build token with permission to deploy this Worker. Keep its secret in Cloudflare.
 7. Configure main production builds and leave other-branch previews disabled unless intentionally enabling them.
 

@@ -14,6 +14,17 @@ export interface ScanBand {
   cropBottom: number;
 }
 
+export interface ScanRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  kind: 'line' | 'cell' | 'band';
+  /** Ownership bounds for overlapped fallback bands; absolute image y. */
+  acceptTop?: number;
+  acceptBottom?: number;
+}
+
 const grayAt = (raster: Raster, x: number, y: number) => {
   const p = (y * raster.width + x) * 4;
   return (raster.data[p] * 77 + raster.data[p + 1] * 150 + raster.data[p + 2] * 29) >> 8;
@@ -130,4 +141,105 @@ export function planScanBands(raster: Raster): ScanBand[] {
   return cuts.slice(0, -1).map((top, index) => ({
     top, bottom: cuts[index + 1], cropTop: Math.max(0, top - 24), cropBottom: Math.min(height, cuts[index + 1] + 24),
   }));
+}
+
+interface InkRun { start: number; end: number }
+
+function inkRuns(values: ArrayLike<number>, minimum: number, allowedGap: number): InkRun[] {
+  const result: InkRun[] = [];
+  let start = -1;
+  let last = -1;
+  for (let index = 0; index <= values.length; index++) {
+    if (index < values.length && values[index] >= minimum) {
+      if (start < 0) start = index;
+      last = index;
+    } else if (start >= 0 && (index - last > allowedGap || index === values.length)) {
+      result.push({ start, end: last + 1 });
+      start = -1;
+    }
+  }
+  return result;
+}
+
+/**
+ * Recognize complete visual lines and individual ruled cells, retaining the
+ * context Korean OCR needs. Complex/overfragmented layouts fall back to bounded
+ * bands instead of issuing hundreds of tiny recognition jobs.
+ */
+export function planScanRegions(raster: Raster, grids: TableGrid[] = []): ScanRegion[] {
+  validateRaster(raster);
+  const { width, height } = raster;
+  const fallback = (): ScanRegion[] => planScanBands(raster).map((band) => ({
+    x: 0, y: band.cropTop, width, height: band.cropBottom - band.cropTop,
+    kind: 'band', acceptTop: band.top, acceptBottom: band.bottom,
+  }));
+  const validGrids = grids.filter((grid) => Number.isFinite(grid.bbox.x0) && Number.isFinite(grid.bbox.y0)
+    && Number.isFinite(grid.bbox.x1) && Number.isFinite(grid.bbox.y1)
+    && grid.bbox.x1 > grid.bbox.x0 && grid.bbox.y1 > grid.bbox.y0
+    && grid.xBoundaries.length >= 2 && grid.yBoundaries.length >= 2
+    && grid.xBoundaries.every((v, i, a) => Number.isFinite(v) && (!i || v > a[i - 1]))
+    && grid.yBoundaries.every((v, i, a) => Number.isFinite(v) && (!i || v > a[i - 1])));
+  const outside = (x: number, y: number) => !validGrids.some((grid) => x >= grid.bbox.x0 && x <= grid.bbox.x1 && y >= grid.bbox.y0 && y <= grid.bbox.y1);
+  const density = new Uint32Array(height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) if (outside(x, y) && grayAt(raster, x, y) < 185) density[y]++;
+  }
+
+  const primitive = inkRuns(density, 3, 1);
+  const heights = primitive.map((run) => run.end - run.start).filter((value) => value >= 7).sort((a, b) => a - b);
+  const typicalHeight = heights[Math.floor(heights.length * 0.75)] ?? 20;
+  const innerGap = Math.max(3, Math.min(12, Math.round(typicalHeight * 0.4)));
+  const rows: InkRun[] = [];
+  // Closing small gaps joins disconnected Hangul jamo while the total-height
+  // guard keeps adjacent full text lines from collapsing into one crop.
+  for (const run of primitive) {
+    const previous = rows.at(-1);
+    if (previous && run.start - previous.end <= innerGap && run.end - previous.start <= Math.max(24, typicalHeight * 1.9)) previous.end = run.end;
+    else rows.push({ ...run });
+  }
+  const regions: ScanRegion[] = [];
+  const padding = 3;
+  for (const row of rows) {
+    const rowHeight = row.end - row.start;
+    if (rowHeight < 7) continue;
+    if (rowHeight > 160) return fallback();
+    const columns = new Uint32Array(width);
+    for (let x = 0; x < width; x++) {
+      for (let y = row.start; y < row.end; y++) if (outside(x, y) && grayAt(raster, x, y) < 185) columns[x]++;
+    }
+    for (const column of inkRuns(columns, 1, Math.max(35, Math.round(rowHeight * 2.2)))) {
+      if (column.end - column.start < 8) continue;
+      let x0 = Math.max(0, column.start - padding), x1 = Math.min(width, column.end + padding);
+      let y0 = Math.max(0, row.start - padding), y1 = Math.min(height, row.end + padding);
+      for (const grid of validGrids) {
+        if (x0 >= grid.bbox.x1 || x1 <= grid.bbox.x0 || y0 >= grid.bbox.y1 || y1 <= grid.bbox.y0) continue;
+        if (column.end <= grid.bbox.x0) x1 = Math.min(x1, Math.floor(grid.bbox.x0));
+        else if (column.start > grid.bbox.x1) x0 = Math.max(x0, Math.floor(grid.bbox.x1) + 1);
+        else if (row.end <= grid.bbox.y0) y1 = Math.min(y1, Math.floor(grid.bbox.y0));
+        else if (row.start > grid.bbox.y1) y0 = Math.max(y0, Math.floor(grid.bbox.y1) + 1);
+        else return fallback();
+      }
+      if (x1 <= x0 || y1 <= y0) continue;
+      regions.push({ x: x0, y: y0, width: x1 - x0, height: y1 - y0, kind: 'line' });
+      if (regions.length > 240) return fallback();
+    }
+  }
+
+  for (const grid of validGrids) {
+    for (let row = 0; row < grid.yBoundaries.length - 1; row++) {
+      for (let column = 0; column < grid.xBoundaries.length - 1; column++) {
+        const x = Math.max(0, Math.ceil(grid.xBoundaries[column] + padding));
+        const y = Math.max(0, Math.ceil(grid.yBoundaries[row] + padding));
+        const right = Math.min(width, Math.floor(grid.xBoundaries[column + 1] - padding));
+        const bottom = Math.min(height, Math.floor(grid.yBoundaries[row + 1] - padding));
+        if (right <= x || bottom <= y) continue;
+        let ink = 0;
+        for (let yy = y; yy < bottom && ink < 12; yy++) for (let xx = x; xx < right && ink < 12; xx++) if (grayAt(raster, xx, yy) < 185) ink++;
+        if (ink < 12) continue;
+        regions.push({ x, y, width: right - x, height: bottom - y, kind: 'cell' });
+        if (regions.length > 240) return fallback();
+      }
+    }
+  }
+  return regions.sort((a, b) => a.y - b.y || a.x - b.x);
 }
