@@ -172,7 +172,7 @@ export async function recognizeIncrementally(
       checkAbort(signal);
       activeRegion = index;
       const region = regions[index];
-      const mode = region.kind === 'line' ? PSM.SINGLE_LINE : region.kind === 'cell' ? PSM.SINGLE_BLOCK : PSM.SPARSE_TEXT;
+      const mode = region.kind === 'line' || region.singleLine ? PSM.SINGLE_LINE : region.kind === 'cell' ? PSM.SINGLE_BLOCK : PSM.SPARSE_TEXT;
       const padding = 16;
       const crop = document.createElement('canvas');
       crop.width = region.width + padding * 2;

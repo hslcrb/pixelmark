@@ -117,3 +117,33 @@ test('more than 240 fragments fall back instead of flooding the OCR queue', () =
 test('a blank image has no invented recognition regions', () => {
   assert.deepEqual(planScanRegions(white(600, 400)), []);
 });
+
+test('pale antialiased top rule is retained instead of promoting a data row to header', () => {
+  const r = white(600, 500);
+  for (const y of [100, 180, 260, 340]) for (let x = 100; x <= 550; x++) pixel(r, x, y, y === 100 ? 242 : 230);
+  for (const x of [100, 250, 400, 550]) for (let y = 100; y <= 340; y++) pixel(r, x, y, 234);
+  const grids = detectTableGrids(r);
+  assert.equal(grids.length, 1);
+  assert.equal(grids[0].bbox.y0, 100);
+  assert.deepEqual(grids[0].yBoundaries, [100, 180, 260, 340]);
+});
+
+test('single-line cell jamo stays one row while multiline cells keep block mode', () => {
+  const r = white(700, 500);
+  const grid = { bbox: { x0: 100, y0: 100, x1: 650, y1: 450 }, xBoundaries: [100, 375, 650], yBoundaries: [100, 270, 450] };
+  // A normal outside text row gives the page's approximate type height.
+  for (let y = 30; y < 68; y++) for (let x = 30; x < 250; x += 12) pixel(r, x, y, 60);
+  const glyphs = (x0: number, y0: number) => {
+    for (let x = x0; x < x0 + 130; x += 30) {
+      for (let y = y0; y < y0 + 10; y++) for (let dx = 0; dx < 16; dx++) pixel(r, x + dx, y, 60);
+      for (let y = y0 + 18; y < y0 + 36; y++) for (let dx = 0; dx < 16; dx++) pixel(r, x + dx, y, 60);
+    }
+  };
+  glyphs(140, 150);
+  glyphs(420, 135); glyphs(420, 200);
+  glyphs(140, 320);
+  glyphs(420, 305); glyphs(420, 370);
+  const cells = planScanRegions(r, [grid]).filter(region => region.kind === 'cell');
+  assert.equal(cells.length, 4);
+  assert.deepEqual(cells.map(cell => cell.singleLine), [true, false, true, false]);
+});

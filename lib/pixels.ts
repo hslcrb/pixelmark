@@ -20,6 +20,8 @@ export interface ScanRegion {
   width: number;
   height: number;
   kind: 'line' | 'cell' | 'band';
+  /** Pixel evidence shows one visual text row inside a ruled cell. */
+  singleLine?: boolean;
   /** Ownership bounds for overlapped fallback bands; absolute image y. */
   acceptTop?: number;
   acceptBottom?: number;
@@ -44,13 +46,17 @@ export function detectTableGrids(raster: Raster): TableGrid[] {
   validateRaster(raster);
   const { width, height } = raster;
   const minRun = Math.max(120, width * 0.24);
+  // Bilinear canvas upscaling spreads a one-pixel pale rule across adjacent
+  // pixels. 237 misses some top borders (and turns the next row into a header).
+  // Long repeated runs plus continuous perpendicular rules remain required.
+  const ruleLuminance = 245;
   const horizontal: { y: number; x0: number; x1: number }[] = [];
   for (let y = 0; y < height; y++) {
     let start = -1;
     let gap = 0;
     let best: { x0: number; x1: number } | null = null;
     for (let x = 0; x <= width; x++) {
-      const dark = x < width && grayAt(raster, x, y) < 237;
+      const dark = x < width && grayAt(raster, x, y) < ruleLuminance;
       if (dark) { if (start < 0) start = x; gap = 0; }
       else if (start >= 0) {
         gap++;
@@ -83,7 +89,7 @@ export function detectTableGrids(raster: Raster): TableGrid[] {
     const columns: number[] = [];
     for (let x = x0; x <= x1; x++) {
       let dark = 0;
-      for (let y = y0; y <= y1; y++) if (grayAt(raster, x, y) < 237) dark++;
+      for (let y = y0; y <= y1; y++) if (grayAt(raster, x, y) < ruleLuminance) dark++;
       if (dark / (y1 - y0 + 1) > 0.87) {
         const prev = columns.at(-1);
         if (prev !== undefined && x - prev <= 4) columns[columns.length - 1] = x;
@@ -234,9 +240,26 @@ export function planScanRegions(raster: Raster, grids: TableGrid[] = []): ScanRe
         const bottom = Math.min(height, Math.floor(grid.yBoundaries[row + 1] - padding));
         if (right <= x || bottom <= y) continue;
         let ink = 0;
-        for (let yy = y; yy < bottom && ink < 12; yy++) for (let xx = x; xx < right && ink < 12; xx++) if (grayAt(raster, xx, yy) < 185) ink++;
+        const cellDensity = new Uint32Array(bottom - y);
+        for (let yy = y; yy < bottom; yy++) for (let xx = x; xx < right; xx++) if (grayAt(raster, xx, yy) < 185) {
+          ink++;
+          cellDensity[yy - y]++;
+        }
         if (ink < 12) continue;
-        regions.push({ x, y, width: right - x, height: bottom - y, kind: 'cell' });
+        const cellPrimitive = inkRuns(cellDensity, 3, 1);
+        const cellHeights = cellPrimitive.map((run) => run.end - run.start).filter((value) => value >= 3).sort((a, b) => a - b);
+        const cellHeight = cellHeights[Math.floor(cellHeights.length * 0.75)] ?? typicalHeight;
+        const referenceHeight = Math.max(typicalHeight, cellHeight);
+        const cellGap = Math.max(3, Math.min(12, Math.round(referenceHeight * 0.4)));
+        const cellRows: InkRun[] = [];
+        for (const run of cellPrimitive) {
+          const previous = cellRows.at(-1);
+          if (previous && run.start - previous.end <= cellGap && run.end - previous.start <= Math.max(24, referenceHeight * 1.9)) previous.end = run.end;
+          else cellRows.push({ ...run });
+        }
+        const significantRows = cellRows.filter((run) => run.end - run.start >= 3);
+        const singleLine = significantRows.length === 1;
+        regions.push({ x, y, width: right - x, height: bottom - y, kind: 'cell', singleLine });
         if (regions.length > 240) return fallback();
       }
     }
