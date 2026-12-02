@@ -1,0 +1,14 @@
+node_modules/
+.next/
+.cloudflare/
+.wrangler/
+out/
+.cache/
+public/ocr/
+*.tsbuildinfo
+.env*
+!.env.example
+.DS_Store
+coverage/
+*.traineddata
+*.log
