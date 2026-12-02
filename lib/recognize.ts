@@ -21,6 +21,41 @@ export interface RecognitionUpdate {
 export function abortError() { return new DOMException('작업을 중지했어요.', 'AbortError'); }
 function checkAbort(signal: AbortSignal) { if (signal.aborted) throw abortError(); }
 
+/**
+ * Finish asynchronous canvas encoding before handing bytes to Tesseract.
+ * Its canvas loader otherwise dispatches after toBlob/FileReader completes,
+ * even when the OCR worker was terminated while those callbacks were pending.
+ */
+export function encodeCanvasForOcr(canvas: Pick<HTMLCanvasElement, 'toBlob'>, signal: AbortSignal): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(abortError()); return; }
+    let settled = false;
+    const rejectOnce = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', stop);
+      reject(error);
+    };
+    const stop = () => rejectOnce(abortError());
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+      canvas.toBlob(blob => {
+        if (settled) return;
+        if (signal.aborted) { stop(); return; }
+        if (!blob) { rejectOnce(new Error('이미지 영역을 읽기 좋은 형식으로 준비하지 못했어요. 다시 시도해 주세요.')); return; }
+        // arrayBuffer cannot itself be cancelled; a late result is discarded.
+        void blob.arrayBuffer().then(buffer => {
+          if (settled) return;
+          if (signal.aborted) { stop(); return; }
+          settled = true;
+          signal.removeEventListener('abort', stop);
+          resolve(new Uint8Array(buffer));
+        }, rejectOnce);
+      }, 'image/png');
+    } catch (error) { rejectOnce(error); }
+  });
+}
+
 /** File content is decoded locally and never sent to a server. */
 export async function prepareImage(file: File, signal: AbortSignal): Promise<PreparedImage> {
   if (!['image/png', 'image/jpeg', 'image/webp', 'image/bmp'].includes(file.type)) {
@@ -187,11 +222,17 @@ export async function recognizeIncrementally(
         const limit = new Promise<never>((_, reject) => {
           recognitionTimeout = setTimeout(() => reject(new Error('한 영역의 인식 시간이 너무 길어졌어요. 이미지를 작게 나누어 다시 시도해 주세요.')), 60_000);
         });
+        checkAbort(signal);
         if (mode !== previousMode) {
           await Promise.race([worker.setParameters({ tessedit_pageseg_mode: mode }), aborted, failed, limit]);
           previousMode = mode;
         }
-        const response = await Promise.race([worker.recognize(crop, {}, { blocks: true, text: true }), aborted, failed, limit]);
+        const bytes = await Promise.race([encodeCanvasForOcr(crop, signal), aborted, failed, limit]);
+        // Tesseract 7's browser loadImage accepts Uint8Array directly, although
+        // its ImageLike declaration omits that supported runtime input.
+        const encodedInput = bytes as unknown as Parameters<OCRWorker['recognize']>[0];
+        checkAbort(signal);
+        const response = await Promise.race([worker.recognize(encodedInput, {}, { blocks: true, text: true }), aborted, failed, limit]);
         page = response.data;
       } finally { clearTimeout(recognitionTimeout); crop.width = 1; crop.height = 1; }
       checkAbort(signal);
