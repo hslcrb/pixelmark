@@ -4,20 +4,24 @@
 
 The live application is [pixelmark.dlghtp581.workers.dev](https://pixelmark.dlghtp581.workers.dev). The GitHub repository is [hslcrb/pixelmark](https://github.com/hslcrb/pixelmark), with production configured to track `main`. The project uses Next.js static export and Cloudflare Workers Static Assets.
 
-The first successful production deployment was confirmed on 2026-12-02:
+Automatic main-branch deployment was verified on 2026-12-02:
 
 | Evidence | Observed result |
 | --- | --- |
-| Source commit | [`1fedbf4`](https://github.com/hslcrb/pixelmark/commit/1fedbf4) |
-| Successful Cloudflare build | `e649f178-566e-4d35-ba82-78055a8d1b86` |
-| Build checks | TypeScript checks, all 26 tests, and Next.js static export passed |
-| Live application | Loaded in desktop Chrome and completed browser OCR |
-| Real partial output | Markdown appeared while recognition was still running |
+| Source commit | [`ffd9072be2ac1b17e8eeab56d3870aa990c7798c`](https://github.com/hslcrb/pixelmark/commit/ffd9072be2ac1b17e8eeab56d3870aa990c7798c) |
+| Successful Cloudflare build | `7c6678ce-cb6e-4b9f-807a-8b04398e9fd3` |
+| Trigger source | `push_event` from the `main` branch |
+| Build checks | TypeScript checks, all 39 tests, and Next.js static export passed in Cloudflare |
+| Browser verification | Cancellation, new-job completion, preview, and exact clipboard-copy equality verified; no new console errors in the observed test interval |
 | Current deploy command | `npx cf deploy ./out`, without `--force` |
 
-The first main-branch commit automatically created Cloudflare build `2f1b8e5b-a15a-45dd-8a84-92b6baff4923`. Its checks and static build passed, but the deploy step stopped because a temporary Worker created during setup was not yet managed by `cf`. The successful build above was an explicit retry using a one-time `--force` replacement. The trigger has since been restored to the ordinary deploy command. A subsequent automatic main-commit deployment without `--force` is still being verified.
+This build completed through Cloudflare's GitHub integration without a manual deployment call or GitHub Actions. Its deploy command did not use `--force`.
 
-**Browser QA and OCR quality review are in progress.** The initial Chrome run confirmed actual partial output and completion without console errors. It also exposed Korean OCR errors in the sample. This confirms that the pipeline runs; it does not establish transcription accuracy or completion of every interaction check.
+The deployed version includes faint table-line detection, recognition of single-line table cells, and cancellation-safe image preparation. Its 39 tests, TypeScript checks, static export, and deployment passed in Cloudflare as well as locally.
+
+OCR quality checks on commit `243b2c5e` confirmed partial output before completion, a 263-character sample result, and a 793-character result from the supplied original image with a four-column table and four data rows. Copying that result and pasting it into an emptied editor restored exactly the same 793 characters. OCR character errors remain; these observations do not establish perfect transcription.
+
+The latest commit pre-encodes image bytes with cancellation checks before dispatching to Tesseract and guards late callbacks. In production Chrome, cancelling at 24% retained 13 characters and enabled editing. A new document then produced actual partial output and completed with 263 characters, the expected three sample table rows, and the correct `진행중` cell. The preview rendered the table. Copying, clearing the editor, and pasting restored the exact 263-character result. No new console errors appeared during the recorded cancellation, restart, completion, and copy checks. See [the verification record](VERIFICATION.md) for the exact observed scope and limitations, including the unverified file-save result.
 
 ## Build contract
 

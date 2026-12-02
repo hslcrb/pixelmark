@@ -6,7 +6,7 @@ PIXELMARK는 이미지 속 글자와 배치를 읽어 Markdown으로 변환하�
 
 [웹앱 열기](https://pixelmark.dlghtp581.workers.dev) · [소스 저장소](https://github.com/hslcrb/pixelmark) · [기여 안내](CONTRIBUTING.md) · [배포 안내](docs/DEPLOYMENT.md) · [라이선스](LICENSE)
 
-> 공개 웹앱의 첫 Cloudflare 배포를 확인했습니다. 브라우저 동작과 OCR 품질은 계속 검증 중이며, 현재 확인 범위는 [배포 안내](docs/DEPLOYMENT.md)에 기록합니다.
+> Cloudflare의 main 커밋 자동 배포를 확인했습니다. 브라우저 동작과 OCR 품질의 확인 범위는 [검증 기록](docs/VERIFICATION.md)에, 운영 설정은 [배포 안내](docs/DEPLOYMENT.md)에 기록합니다.
 
 ## 무엇을 하나요?
 

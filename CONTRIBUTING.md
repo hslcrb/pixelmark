@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-OCR 실행 파일과 언어 데이터 준비에는 처음 한 번 네트워크가 필요합니다. 자동 준비가 끝나지 않았다면 `npm run prepare:ocr`를 실행합니다.
+`npm ci`는 OCR 실행 파일과 언어 데이터가 포함된 패키지를 설치하므로 네트워크 연결이 필요합니다. `predev`와 `prebuild`는 설치된 파일을 `public/ocr/`에 복사합니다. 복사 단계만 다시 실행하려면 `npm run prepare:ocr`를 사용합니다. 준비 스크립트가 별도 CDN에서 파일을 내려받지는 않습니다.
 
 ## 변경의 범위
 
